@@ -12,7 +12,7 @@ browser reported all six attempts I made to send data out.
 
 ```bash
 npm install            # one dev dependency (ical.js), used by tests only
-npm test               # 37 tests
+npm test               # 38 tests
 npm run bench          # the every-24-hours measurement, ~45 s -> bench/results.json
 node bench/ics-check.js   # a calendar library reads our files, every zone
 PYTHON=python node bench/oracle.js   # second opinion from Python's zoneinfo (~3 min)
@@ -142,6 +142,15 @@ instead of picking one and implying it is universal.
   Jan 10, 18, 24…). Only a comparison with an independent engine caught it.
   Combinations that can never land (every 7 days on a different weekday) are now
   refused.
+- **The all-zones sweep passed on my machine and failed on GitHub.** It drew 16,680
+  random wall-clock times from a fixed seed and asserted it had met at least one
+  skipped or repeated hour. A random time lands in one about 1 time in 5,000, so on my
+  machine it met exactly one, by luck, and on GitHub's runners it met none and the assertion failed on all four
+  (I believe their time-zone data differs, which changes the draws; I did not
+  reproduce their environment). Other
+  seeds met zero here too. The sweep still runs, and a second sweep now finds every
+  real clock change in 2025–2026 (524 here) and probes the wall times around each, so
+  the hard hours are exercised by construction rather than by luck.
 - A test that claimed an 11-hour interval in the wrong place, another that asserted
   01:30 is special on spring-forward day (it isn't: that hour exists), and a
   hand-written "avoid 1–3 a.m." that the data above contradicted.
@@ -162,8 +171,9 @@ instead of picking one and implying it is universal.
   intended. That is a medical-timing question for a pharmacist, not something this
   tool can settle.
 - **Two clock changes within about two days** of each other, in one zone, would
-  break the conversion's assumption. The sweep over every zone and 16,680 random
-  times found none, but I have not proved there are none.
+  break the conversion's assumption. Measured across every zone for 2025–2026, the
+  closest two changes are 35 days apart (Africa/Casablanca), so it does not happen in
+  that window; I have not checked other years.
 - **Zones are equally weighted, one year (2026), one runtime's data.** The
   conversion's tests use fixed dates; the benchmark uses 2026 rules from tzdata
   2024b.
@@ -178,7 +188,7 @@ src/tz.js         clock time <-> real moments, gaps and overlaps, clock-change f
 src/schedule.js   the reminders a schedule means; warnings for the awkward hours
 src/ics.js        the calendar file: escaping, folding, VTIMEZONE, floating or pinned
 bench/            the 24-hour shortcut, the benchmark, the Python cross-check, ical.js check
-test/             37 tests, including a sweep of all 417 zones
+test/             38 tests, including sweeps of all 417 zones
 ```
 
 ## Licence

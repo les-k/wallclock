@@ -98,37 +98,65 @@ test("small helpers", () => {
   assert.ok(allZones().length > 400);
 });
 
+/** One wall-clock time in one zone: it must read back as asked, or (in a gap) be pushed later, and in an overlap the first reading is taken. */
+function checkOne(wanted, zone, kinds) {
+  const r = localToInstant(wanted, zone);
+  const back = wallClock(r.ms, zone);
+  const readsAsWanted = back.y === wanted.y && back.m === wanted.m && back.d === wanted.d && back.hh === wanted.hh && back.mm === wanted.mm;
+  kinds[r.kind] += 1;
+  if (r.kind === "gap") {
+    // Pushed forward, never back: the clock now reads LATER than what was asked for.
+    const asked = Date.UTC(wanted.y, wanted.m - 1, wanted.d, wanted.hh, wanted.mm);
+    const got = Date.UTC(back.y, back.m - 1, back.d, back.hh, back.mm, back.ss);
+    assert.ok(got > asked, `${zone} ${JSON.stringify(wanted)}: gap time was pulled back`);
+    assert.ok(got - asked <= 25 * H, `${zone} ${JSON.stringify(wanted)}: pushed by more than a day`);
+  } else {
+    assert.ok(readsAsWanted, `${zone} ${JSON.stringify(wanted)} (${r.kind}) reads back as ${JSON.stringify(back)}`);
+  }
+  if (r.kind === "overlap") {
+    // The other reading of the same wall time must be later: we took the first.
+    const second = [r.ms + H / 2, r.ms + H, r.ms + 1.5 * H, r.ms + 2 * H, r.ms + 24 * H].find((t) => {
+      const w = wallClock(t, zone);
+      return w.y === wanted.y && w.m === wanted.m && w.d === wanted.d && w.hh === wanted.hh && w.mm === wanted.mm;
+    });
+    assert.ok(second === undefined || second > r.ms, `${zone}: a later reading exists, so the earlier must have been chosen`);
+  }
+}
+
 test("SWEEP: for every zone and 40 random wall-clock times each, the answer reads back correctly", () => {
   const rng = createRng(20261101);
   let checked = 0;
   const kinds = { ok: 0, gap: 0, overlap: 0 };
   for (const zone of allZones()) {
     for (let k = 0; k < 40; k += 1) {
-      const wanted = { y: 2000 + rng.int(31), m: 1 + rng.int(12), d: 1 + rng.int(28), hh: rng.int(24), mm: rng.int(60) };
-      const r = localToInstant(wanted, zone);
-      const back = wallClock(r.ms, zone);
-      const readsAsWanted = back.y === wanted.y && back.m === wanted.m && back.d === wanted.d && back.hh === wanted.hh && back.mm === wanted.mm;
-      kinds[r.kind] += 1;
-      if (r.kind === "gap") {
-        // Pushed forward, never back: the clock now reads LATER than what was asked for.
-        const asked = Date.UTC(wanted.y, wanted.m - 1, wanted.d, wanted.hh, wanted.mm);
-        const got = Date.UTC(back.y, back.m - 1, back.d, back.hh, back.mm, back.ss);
-        assert.ok(got > asked, `${zone} ${JSON.stringify(wanted)}: gap time was pulled back`);
-        assert.ok(got - asked <= 25 * H, `${zone} ${JSON.stringify(wanted)}: pushed by more than a day`);
-      } else {
-        assert.ok(readsAsWanted, `${zone} ${JSON.stringify(wanted)} (${r.kind}) reads back as ${JSON.stringify(back)}`);
-      }
-      if (r.kind === "overlap") {
-        // The other reading of the same wall time must be later: we took the first.
-        const second = [r.ms + H / 2, r.ms + H, r.ms + 1.5 * H, r.ms + 2 * H, r.ms + 24 * H].find((t) => {
-          const w = wallClock(t, zone);
-          return w.y === wanted.y && w.m === wanted.m && w.d === wanted.d && w.hh === wanted.hh && w.mm === wanted.mm;
-        });
-        assert.ok(second === undefined || second > r.ms, `${zone}: a later reading exists, so the earlier must have been chosen`);
-      }
+      checkOne({ y: 2000 + rng.int(31), m: 1 + rng.int(12), d: 1 + rng.int(28), hh: rng.int(24), mm: rng.int(60) }, zone, kinds);
       checked += 1;
     }
   }
   assert.ok(checked > 16000);
-  assert.ok(kinds.gap + kinds.overlap > 0, "the sweep must actually meet some gaps/overlaps to prove anything");
+  // A random wall time almost never lands in a skipped or repeated hour (about 1 in 5,000
+  // here), so this sweep alone met exactly one on the author's machine and none on GitHub's
+  // runners, whose time-zone data differs. Meeting them is the next test's job, not luck.
+});
+
+test("SWEEP AT THE CLOCK CHANGES: every skipped and repeated hour in 2025-2026, in every zone, is handled", () => {
+  const kinds = { ok: 0, gap: 0, overlap: 0 };
+  let changes = 0;
+  for (const zone of allZones()) {
+    for (const { at: when, from, to } of transitions(zone, utc(2025, 1, 1), utc(2027, 1, 1))) {
+      changes += 1;
+      // Wall-clock readings from half an hour before the affected stretch to half an hour after it.
+      const lo = when + Math.min(from, to) - H / 2;
+      const hi = when + Math.max(from, to) + H / 2;
+      for (let L = Math.ceil(lo / (15 * 60000)) * 15 * 60000; L <= hi; L += 15 * 60000) {
+        const d = new Date(L);
+        checkOne({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }, zone, kinds);
+      }
+    }
+  }
+  // Roughly 130 zones change their clocks twice a year; the exact count follows the runtime's
+  // time-zone data, so only a floor is asserted. Both kinds must have been met on purpose.
+  assert.ok(changes > 100, `only ${changes} clock changes found`);
+  assert.ok(kinds.gap > 50, `only ${kinds.gap} skipped-hour readings were exercised`);
+  assert.ok(kinds.overlap > 50, `only ${kinds.overlap} repeated-hour readings were exercised`);
 });
